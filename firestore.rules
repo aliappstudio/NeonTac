@@ -1,0 +1,213 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // 0. Global Default Deny Catch-All
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // 1. Global Hardened Primitives
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    // 2. Validation Blueprints
+    function isValidUserProfile(data) {
+      return data.userId is string && data.userId.size() <= 128 &&
+             data.nickname is string && data.nickname.size() >= 1 && data.nickname.size() <= 20 &&
+             data.avatarId is string && data.avatarId.size() >= 1 && data.avatarId.size() <= 32 &&
+             data.totalMatches is int && data.totalMatches >= 0 &&
+             data.wins is int && data.wins >= 0 &&
+             data.losses is int && data.losses >= 0 &&
+             data.draws is int && data.draws >= 0 &&
+             data.currentStreak is int && data.currentStreak >= 0 &&
+             data.bestStreak is int && data.bestStreak >= 0 &&
+             data.soundEnabled is bool &&
+             data.hapticsEnabled is bool;
+    }
+
+    function isValidMatchRecord(data) {
+      return data.userId is string && data.userId.size() <= 128 &&
+             data.mode in ['2P_3X3', '4P_5X5'] &&
+             data.matchType in ['ONLINE', 'AI_EASY', 'AI_MEDIUM', 'AI_HARD', 'PASS_AND_PLAY'] &&
+             data.result in ['WIN', 'LOSS', 'DRAW'] &&
+             data.opponentName is string && data.opponentName.size() >= 1 && data.opponentName.size() <= 40;
+    }
+
+    function isValidRoom(data) {
+      return data.hostUid is string && data.hostUid.size() >= 1 && data.hostUid.size() <= 128 &&
+             data.mode in ['2p', '4p'] &&
+             data.status in ['waiting', 'playing', 'finished'] &&
+             data.publicMatch is bool &&
+             data.maxPlayers is int && (data.maxPlayers == 2 || data.maxPlayers == 4) &&
+             data.memberUids is list && data.memberUids.size() >= 1 && data.memberUids.size() <= 4 &&
+             data.memberUids[0] is string &&
+             data.turnOrder is list && data.turnOrder.size() >= 1 && data.turnOrder.size() <= 4 &&
+             data.turnOrder[0] is string &&
+             data.board is list && (data.board.size() == 9 || data.board.size() == 25) &&
+             data.board[0] is string &&
+             data.turnIndex is int && data.turnIndex >= 0 && data.turnIndex < 4 &&
+             data.turnDeadlineMs is int && data.turnDeadlineMs >= 0 &&
+             data.winner is string && data.winner in ['', 'X', 'O', '△', '□', 'DRAW'] &&
+             data.winLine is list && data.winLine.size() <= 3 &&
+             (data.winLine.size() == 0 || data.winLine[0] is int) &&
+             data.players is map && data.players.size() >= 1 && data.players.size() <= 4 &&
+             (!('latestReactionEmoji' in data) || (data.latestReactionEmoji is string && data.latestReactionEmoji.size() <= 16)) &&
+             (!('latestReactionSender' in data) || (data.latestReactionSender is string && data.latestReactionSender.size() <= 24)) &&
+             (!('latestReactionId' in data) || (data.latestReactionId is string && data.latestReactionId.size() <= 64));
+    }
+
+    function isValidChatMessage(data) {
+      return data.senderUid is string && data.senderUid.size() >= 1 && data.senderUid.size() <= 128 &&
+             data.senderName is string && data.senderName.size() >= 1 && data.senderName.size() <= 24 &&
+             data.symbol is string && data.symbol.size() >= 1 && data.symbol.size() <= 4 &&
+             data.text is string && data.text.size() >= 1 && data.text.size() <= 140 &&
+             data.memberUids is list && data.memberUids.size() >= 1 && data.memberUids.size() <= 4 &&
+             data.memberUids[0] is string;
+    }
+
+    // 3. Collection Rules: Users & Career Match History
+    match /users/{userId} {
+      allow get: if isOwner(userId) && isValidId(userId);
+      allow list: if isOwner(userId);
+
+      allow create: if isOwner(userId) && isValidId(userId) &&
+                       incoming().userId == request.auth.uid &&
+                       incoming().keys().hasAll(['userId', 'nickname', 'avatarId', 'totalMatches', 'wins', 'losses', 'draws', 'currentStreak', 'bestStreak', 'soundEnabled', 'hapticsEnabled', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['userId', 'nickname', 'avatarId', 'totalMatches', 'wins', 'losses', 'draws', 'currentStreak', 'bestStreak', 'soundEnabled', 'hapticsEnabled', 'createdAt', 'updatedAt']) &&
+                       incoming().createdAt is timestamp && incoming().createdAt <= request.time &&
+                       incoming().updatedAt is timestamp && incoming().updatedAt <= request.time &&
+                       isValidUserProfile(incoming());
+
+      allow update: if isOwner(userId) && isValidId(userId) &&
+                       isValidUserProfile(incoming()) &&
+                       incoming().userId == existing().userId &&
+                       incoming().createdAt == existing().createdAt &&
+                       incoming().updatedAt is timestamp && incoming().updatedAt <= request.time &&
+                       incoming().diff(existing()).affectedKeys().hasOnly(['nickname', 'avatarId', 'totalMatches', 'wins', 'losses', 'draws', 'currentStreak', 'bestStreak', 'soundEnabled', 'hapticsEnabled', 'updatedAt']);
+
+      allow delete: if isOwner(userId) && isValidId(userId);
+
+      match /matches/{matchId} {
+        allow get: if isOwner(userId) && isValidId(matchId);
+        allow list: if isOwner(userId);
+
+        allow create: if isOwner(userId) && isValidId(matchId) &&
+                         incoming().userId == request.auth.uid &&
+                         incoming().keys().hasAll(['userId', 'mode', 'matchType', 'result', 'opponentName', 'createdAt']) &&
+                         incoming().keys().hasOnly(['userId', 'mode', 'matchType', 'result', 'opponentName', 'createdAt']) &&
+                         incoming().createdAt is timestamp && incoming().createdAt <= request.time &&
+                         isValidMatchRecord(incoming());
+
+        allow update: if false;
+        allow delete: if isOwner(userId) && isValidId(matchId);
+      }
+    }
+
+    // 4. Collection Rules: Multiplayer Game Rooms
+    match /rooms/{roomCode} {
+      // Exact room lookup by code for Private Room joining, or member access
+      allow get: if isSignedIn() && isValidId(roomCode);
+      // List restricted strictly to rooms user belongs to OR open public waiting Quick Match rooms
+      allow list: if isSignedIn() && (
+        request.auth.uid in resource.data.memberUids ||
+        (resource.data.publicMatch == true && resource.data.status == 'waiting')
+      );
+
+      allow create: if isSignedIn() && isValidId(roomCode) &&
+                       incoming().hostUid == request.auth.uid &&
+                       request.auth.uid in incoming().memberUids &&
+                       incoming().keys().hasAll(['hostUid', 'mode', 'status', 'publicMatch', 'maxPlayers', 'memberUids', 'turnOrder', 'board', 'turnIndex', 'turnDeadlineMs', 'winner', 'winLine', 'players', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['hostUid', 'mode', 'status', 'publicMatch', 'maxPlayers', 'memberUids', 'turnOrder', 'board', 'turnIndex', 'turnDeadlineMs', 'winner', 'winLine', 'players', 'latestReactionEmoji', 'latestReactionSender', 'latestReactionId', 'createdAt', 'updatedAt']) &&
+                       incoming().createdAt is timestamp && incoming().createdAt <= request.time &&
+                       incoming().updatedAt is timestamp && incoming().updatedAt <= request.time &&
+                       isValidRoom(incoming());
+
+      allow update: if isSignedIn() && isValidId(roomCode) &&
+                       isValidRoom(incoming()) &&
+                       incoming().hostUid == existing().hostUid &&
+                       incoming().mode == existing().mode &&
+                       incoming().maxPlayers == existing().maxPlayers &&
+                       incoming().publicMatch == existing().publicMatch &&
+                       incoming().createdAt == existing().createdAt &&
+                       incoming().updatedAt is timestamp && incoming().updatedAt <= request.time && (
+                         // Action 1: Join waiting room
+                         (
+                           existing().status == 'waiting' &&
+                           !(request.auth.uid in existing().memberUids) &&
+                           request.auth.uid in incoming().memberUids &&
+                           incoming().memberUids.size() <= existing().maxPlayers &&
+                           incoming().diff(existing()).affectedKeys().hasOnly(['memberUids', 'turnOrder', 'players', 'status', 'turnDeadlineMs', 'updatedAt'])
+                         ) ||
+                         // Action 2: Host starts waiting match
+                         (
+                           existing().hostUid == request.auth.uid &&
+                           existing().status == 'waiting' &&
+                           incoming().status == 'playing' &&
+                           incoming().diff(existing()).affectedKeys().hasOnly(['status', 'board', 'turnOrder', 'turnIndex', 'turnDeadlineMs', 'winner', 'winLine', 'updatedAt'])
+                         ) ||
+                         // Action 3: Member plays a move during active match
+                         (
+                           existing().status == 'playing' &&
+                           request.auth.uid in existing().memberUids &&
+                           incoming().diff(existing()).affectedKeys().hasOnly(['board', 'turnIndex', 'turnDeadlineMs', 'status', 'winner', 'winLine', 'players', 'updatedAt'])
+                         ) ||
+                         // Action 4: Member updates presence/online status or sends emoji reaction
+                         (
+                           request.auth.uid in existing().memberUids &&
+                           incoming().diff(existing()).affectedKeys().hasOnly(['players', 'latestReactionEmoji', 'latestReactionSender', 'latestReactionId', 'updatedAt'])
+                         ) ||
+                         // Action 5: Rematch vote or Host resets finished match for rematch
+                         (
+                           existing().status == 'finished' &&
+                           request.auth.uid in existing().memberUids && (
+                             incoming().diff(existing()).affectedKeys().hasOnly(['players', 'updatedAt']) ||
+                             (
+                               existing().hostUid == request.auth.uid &&
+                               incoming().status == 'playing' &&
+                               incoming().winner == '' &&
+                               incoming().winLine.size() == 0 &&
+                               incoming().diff(existing()).affectedKeys().hasOnly(['status', 'board', 'players', 'turnOrder', 'turnIndex', 'turnDeadlineMs', 'winner', 'winLine', 'updatedAt'])
+                             )
+                           )
+                         )
+                       );
+
+      allow delete: if isSignedIn() && isValidId(roomCode) && existing().hostUid == request.auth.uid;
+
+      // 5. Subcollection Rules: In-Room Live Chat Messages
+      match /messages/{messageId} {
+        allow get: if isSignedIn() && isValidId(messageId) && request.auth.uid in existing().memberUids;
+        allow list: if isSignedIn() && request.auth.uid in resource.data.memberUids;
+
+        allow create: if isSignedIn() && isValidId(messageId) &&
+                         incoming().senderUid == request.auth.uid &&
+                         request.auth.uid in incoming().memberUids &&
+                         incoming().keys().hasAll(['senderUid', 'senderName', 'symbol', 'text', 'memberUids', 'createdAt']) &&
+                         incoming().keys().hasOnly(['senderUid', 'senderName', 'symbol', 'text', 'memberUids', 'createdAt']) &&
+                         incoming().createdAt is timestamp && incoming().createdAt <= request.time &&
+                         isValidChatMessage(incoming()) &&
+                         exists(/databases/$(database)/documents/rooms/$(roomCode)) &&
+                         request.auth.uid in get(/databases/$(database)/documents/rooms/$(roomCode)).data.memberUids;
+
+        allow update, delete: if false;
+      }
+    }
+  }
+}

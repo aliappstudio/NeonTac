@@ -1,0 +1,6 @@
+{
+  "name": "NeonTac",
+  "description": "Online multiplayer 2P (3x3) and 4P (5x5) Neon Tic-Tac-Toe arcade game with Firebase sync, AI bot, live chat, and sound effects.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

@@ -1,0 +1,97 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Authenticated NeonTac player profile, preferences, and career statistics.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "description": "Firebase Auth UID of the owner." },
+        "nickname": { "type": "string", "description": "Display nickname (1-20 chars)." },
+        "avatarId": { "type": "string", "description": "Selected arcade avatar key." },
+        "totalMatches": { "type": "integer", "description": "Total completed matches." },
+        "wins": { "type": "integer", "description": "Total wins." },
+        "losses": { "type": "integer", "description": "Total losses." },
+        "draws": { "type": "integer", "description": "Total draws." },
+        "currentStreak": { "type": "integer", "description": "Current win streak." },
+        "bestStreak": { "type": "integer", "description": "Best recorded win streak." },
+        "soundEnabled": { "type": "boolean", "description": "Sound effects enabled toggle." },
+        "hapticsEnabled": { "type": "boolean", "description": "Haptic feedback enabled toggle." },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp on creation." },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp on update." }
+      },
+      "required": ["userId", "nickname", "avatarId", "totalMatches", "wins", "losses", "draws", "currentStreak", "bestStreak", "soundEnabled", "hapticsEnabled", "createdAt", "updatedAt"]
+    },
+    "MatchRecord": {
+      "title": "MatchRecord",
+      "description": "Completed match summary stored in the user's career history.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "description": "Owner Firebase Auth UID." },
+        "mode": { "type": "string", "enum": ["2P_3X3", "4P_5X5"], "description": "Board mode." },
+        "matchType": { "type": "string", "enum": ["ONLINE", "AI_EASY", "AI_MEDIUM", "AI_HARD", "PASS_AND_PLAY"], "description": "Match mode type." },
+        "result": { "type": "string", "enum": ["WIN", "LOSS", "DRAW"], "description": "Outcome for the user." },
+        "opponentName": { "type": "string", "description": "Opponent display summary." },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp when logged." }
+      },
+      "required": ["userId", "mode", "matchType", "result", "opponentName", "createdAt"]
+    },
+    "GameRoom": {
+      "title": "GameRoom",
+      "description": "Real-time multiplayer Tic-Tac-Toe room supporting 2P 3x3 and 4P 5x5 modes.",
+      "type": "object",
+      "properties": {
+        "hostUid": { "type": "string", "description": "Host player UID." },
+        "mode": { "type": "string", "enum": ["2p", "4p"], "description": "2p (3x3) or 4p (5x5)." },
+        "status": { "type": "string", "enum": ["waiting", "playing", "finished"], "description": "Current room lifecycle state." },
+        "publicMatch": { "type": "boolean", "description": "True for Quick Match rooms, false for Private Rooms." },
+        "maxPlayers": { "type": "integer", "description": "2 or 4." },
+        "memberUids": { "type": "array", "description": "Bounded list (max 4) of participant UIDs." },
+        "turnOrder": { "type": "array", "description": "Bounded list (max 4) of UIDs in turn order." },
+        "board": { "type": "array", "description": "Board cells array of length 9 or 25." },
+        "turnIndex": { "type": "integer", "description": "Index in turnOrder for active player." },
+        "turnDeadlineMs": { "type": "integer", "description": "Epoch millis deadline for current 20s turn." },
+        "winner": { "type": "string", "description": "Winning symbol, DRAW, or empty string." },
+        "winLine": { "type": "array", "description": "Winning 3 cell indices or empty." },
+        "players": { "type": "object", "description": "Map of uid -> { name, avatarId, symbol, score, online, rematch, joinedAtMs }." },
+        "latestReactionEmoji": { "type": "string", "description": "Latest floating reaction emoji." },
+        "latestReactionSender": { "type": "string", "description": "Sender name of latest reaction." },
+        "latestReactionId": { "type": "string", "description": "Unique client ID of latest reaction event." },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp on creation." },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp on update." }
+      },
+      "required": ["hostUid", "mode", "status", "publicMatch", "maxPlayers", "memberUids", "turnOrder", "board", "turnIndex", "turnDeadlineMs", "winner", "winLine", "players", "createdAt", "updatedAt"]
+    },
+    "ChatMessage": {
+      "title": "ChatMessage",
+      "description": "In-room live chat message with denormalized memberUids for rule evaluation.",
+      "type": "object",
+      "properties": {
+        "senderUid": { "type": "string", "description": "Sender UID." },
+        "senderName": { "type": "string", "description": "Sender nickname." },
+        "symbol": { "type": "string", "description": "Sender board symbol." },
+        "text": { "type": "string", "description": "Message body (1-140 chars)." },
+        "memberUids": { "type": "array", "description": "Denormalized room participant UIDs (max 4)." },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp when sent." }
+      },
+      "required": ["senderUid", "senderName", "symbol", "text", "memberUids", "createdAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "User-owned profile and statistics."
+    },
+    "/users/{userId}/matches/{matchId}": {
+      "schema": { "$ref": "#/entities/MatchRecord" },
+      "description": "User-owned career match history."
+    },
+    "/rooms/{roomCode}": {
+      "schema": { "$ref": "#/entities/GameRoom" },
+      "description": "Online multiplayer game rooms."
+    },
+    "/rooms/{roomCode}/messages/{messageId}": {
+      "schema": { "$ref": "#/entities/ChatMessage" },
+      "description": "Real-time chat messages inside a room."
+    }
+  }
+}
