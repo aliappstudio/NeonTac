@@ -31,16 +31,12 @@ jobs:
           echo "JAVA_HOME=${JAVA_HOME:-<unset>}"
           java -version
           JAVA_VER_LINE="$(java -version 2>&1 | head -n 1 || true)"
-          MAJOR_VER="$(echo "$JAVA_VER_LINE" | sed -nE 's/.*version "([0-9]+)(\.[0-9]+)?.*"/\1/p')"
-          if [ -z "$MAJOR_VER" ]; then
-            echo "::error::Failed to detect active Java major version from: $JAVA_VER_LINE"
-            exit 1
-          fi
-          if [ "$MAJOR_VER" -eq 1 ]; then
-            MAJOR_VER="$(echo "$JAVA_VER_LINE" | sed -nE 's/.*version "1\.([0-9]+).*"/\1/p')"
+          MAJOR_VER="$(echo "$JAVA_VER_LINE" | sed -E 's/.*version "([0-9]+).*/\1/')"
+          if [ "$MAJOR_VER" = "1" ]; then
+            MAJOR_VER="$(echo "$JAVA_VER_LINE" | sed -E 's/.*version "1\.([0-9]+).*/\1/')"
           fi
           if [ -z "$MAJOR_VER" ] || ! [[ "$MAJOR_VER" =~ ^[0-9]+$ ]]; then
-            echo "::error::Could not parse active Java major version: '$MAJOR_VER'"
+            echo "::error::Failed to detect active Java major version from: $JAVA_VER_LINE"
             exit 1
           fi
           echo "Active Java major version: $MAJOR_VER"
@@ -75,8 +71,7 @@ jobs:
               -dname "CN=Android Debug,O=Android,C=US" \
               -keyalg RSA \
               -keysize 2048 \
-              -validity 10000 \
-              -noprompt >/dev/null 2>&1
+              -validity 10000 >/dev/null 2>&1
           fi
           if [ ! -f ./debug.keystore ] || [ ! -s ./debug.keystore ]; then
             echo "::error::Temporary ./debug.keystore is missing or empty after generation."
@@ -178,15 +173,18 @@ jobs:
           RELEASE_TITLE="Debug APK Build #${GITHUB_RUN_NUMBER}"
 
           NOTES_FILE="$(mktemp "${RUNNER_TEMP}/release-notes-XXXXXX.md")"
-          cat > "$NOTES_FILE" <<EOF
-          This is an automatically generated debug APK built by GitHub Actions.
-
-          - **Workflow Run Number:** ${GITHUB_RUN_NUMBER}
-          - **Workflow Run Attempt:** ${GITHUB_RUN_ATTEMPT}
-          - **Source Commit SHA:** ${GITHUB_SHA}
-
-          > **Note:** This APK is intended for testing only. It is not a Play Store production release and is signed only with a temporary debug keystore.
-          EOF
+          printf '%s\n' \
+            "This is an automatically generated debug APK." \
+            "The APK was built by GitHub Actions." \
+            "" \
+            "- **GitHub Actions Run Number:** ${GITHUB_RUN_NUMBER}" \
+            "- **GitHub Actions Run Attempt:** ${GITHUB_RUN_ATTEMPT}" \
+            "- **Source Commit SHA:** ${GITHUB_SHA}" \
+            "" \
+            "- The APK is intended for testing." \
+            "- The APK is not a Play Store production release." \
+            "- The APK is signed only with a temporary debug keystore." \
+            > "$NOTES_FILE"
 
           gh release create "$RELEASE_TAG" \
             "$ASSET_PATH" \
@@ -199,14 +197,26 @@ jobs:
           echo "release_title=${RELEASE_TITLE}" >> "$GITHUB_OUTPUT"
 
       - name: Report APK download result
-        if: ${{ always() && steps.upload_artifact.outcome == 'success' && steps.prepare_asset.outcome == 'success' }}
+        if: always()
         env:
           GH_TOKEN: ${{ github.token }}
+          UPLOAD_OUTCOME: ${{ steps.upload_artifact.outcome }}
+          PREPARE_OUTCOME: ${{ steps.prepare_asset.outputs.asset_name }}
           RELEASE_OUTCOME: ${{ steps.publish_release.outcome }}
           ASSET_NAME: ${{ steps.prepare_asset.outputs.asset_name }}
         shell: bash
         run: |
           set -euo pipefail
+          if [ "$UPLOAD_OUTCOME" != "success" ]; then
+            echo "::warning::The debug APK build or artifact upload did not succeed."
+            {
+              echo "### Debug APK Build Summary"
+              echo ""
+              echo "> **Warning:** The debug APK build or artifact upload did not complete successfully. Check earlier step logs for details."
+            } >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+
           RELEASE_TAG="debug-apk-build-${GITHUB_RUN_NUMBER}-${GITHUB_RUN_ATTEMPT}"
           RELEASE_TITLE="Debug APK Build #${GITHUB_RUN_NUMBER}"
 
